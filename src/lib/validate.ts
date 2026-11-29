@@ -1,5 +1,16 @@
 // 요청 본문 검증. 프롬프트는 이 값들로 서버에서 만들기 때문에 형식을 엄격하게 본다.
-import { SIMILAR_STYLE_MAX, type AnalyzedField, type HairProfile, type ProfileSource, type StyleSource, type Treatment } from '../shared/index.js';
+import {
+  SIMILAR_STYLE_MAX,
+  type AnalysisFeedback,
+  type AnalyzedField,
+  type HairAnalysis,
+  type HairEmbedding,
+  type HairMergeRecord,
+  type HairProfile,
+  type ProfileSource,
+  type StyleSource,
+  type Treatment,
+} from '../shared/index.js';
 
 const LENGTHS = ['short', 'bob', 'medium', 'long'];
 const TEXTURES = ['straight', 'wavy', 'curly'];
@@ -82,4 +93,129 @@ export function sanitizeStyleTag(v: unknown): string | null {
 /** v2: 비슷한 스타일의 특징 한 줄 (레퍼런스 대신 프롬프트에 들어간다). 비면 null. */
 export function sanitizeStyleDescription(v: unknown): string | null {
   return sanitizePromptText(v, STYLE_DESCRIPTION_MAX);
+}
+
+// ── 모발 분류기 (POST /analysis/hair/merge, /profile-confirmations의 feedback) ──
+
+const CONFIDENCES = ['high', 'medium', 'low'];
+const EMBED_DIM_MAX = 1024;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const shortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
+
+function validFieldValue(f: AnalyzedField, v: unknown): boolean {
+  if (f === 'length') return LENGTHS.includes(v as string);
+  if (f === 'texture') return TEXTURES.includes(v as string);
+  if (f === 'density') return DENSITIES.includes(v as string);
+  if (f === 'damage') return isIntIn(v, 1, 5);
+  return isIntIn(v, 1, 10);
+}
+
+/** 서버가 돌려준 HairAnalysis를 클라이언트가 다시 보낸 것. 형식이 틀리면 null */
+export function parseHairAnalysis(v: unknown): HairAnalysis | null {
+  if (!isObj(v)) return null;
+  for (const f of ANALYZED_FIELDS) {
+    const e = v[f];
+    if (!isObj(e) || !validFieldValue(f, e.value) || !CONFIDENCES.includes(e.confidence as string) || !shortText(e.reason, 300)) return null;
+  }
+  if (!shortText(v.model, 100) || !shortText(v.analyzedAt, 40) || !shortText(v.colorDescription, 200) || !shortText(v.notes, 1000)) return null;
+  const est = (f: AnalyzedField) => {
+    const e = v[f] as Record<string, unknown>;
+    return { value: e.value, confidence: e.confidence, reason: e.reason };
+  };
+  return {
+    model: v.model,
+    analyzedAt: v.analyzedAt,
+    length: est('length'),
+    texture: est('texture'),
+    density: est('density'),
+    damage: est('damage'),
+    currentLevel: est('currentLevel'),
+    colorDescription: v.colorDescription,
+    notes: v.notes,
+    ...(finite(v.latencyMs) ? { latencyMs: v.latencyMs } : {}),
+  } as HairAnalysis;
+}
+
+const vector = (v: unknown): v is number[] | null => v === null || (Array.isArray(v) && v.length <= EMBED_DIM_MAX && v.every(finite));
+
+export function parseEmbedding(v: unknown): HairEmbedding | null {
+  if (!isObj(v) || !shortText(v.embedModel, 64) || typeof v.faceOk !== 'boolean' || typeof v.undetermined !== 'boolean') return null;
+  if (!vector(v.length) || !vector(v.texture)) return null;
+  const r = v.rule;
+  if (r !== null && !(isObj(r) && finite(r.hairEnd) && (r.shoulderGap === null || finite(r.shoulderGap)))) return null;
+  return {
+    embedModel: v.embedModel,
+    faceOk: v.faceOk,
+    undetermined: v.undetermined,
+    length: v.length,
+    texture: v.texture,
+    rule: r === null ? null : { hairEnd: (r as Record<string, number>).hairEnd!, shoulderGap: (r as Record<string, number | null>).shoulderGap ?? null },
+  };
+}
+
+const fieldList = (v: unknown): v is AnalyzedField[] =>
+  Array.isArray(v) && v.length <= ANALYZED_FIELDS.length && v.every((f) => ANALYZED_FIELDS.includes(f as AnalyzedField));
+
+function parseProbs(v: unknown): Record<string, number> | null {
+  if (!isObj(v)) return null;
+  const entries = Object.entries(v);
+  if (entries.length < 2 || entries.length > 5 || !entries.every(([k, p]) => k.length <= 20 && finite(p) && p >= 0 && p <= 1)) return null;
+  return Object.fromEntries(entries) as Record<string, number>;
+}
+
+/** 서버가 만든 병합 기록을 클라이언트가 다시 보낸 것 (분석 피드백용). 형식만 본다 */
+export function parseMergeRecord(v: unknown): HairMergeRecord | null {
+  if (!isObj(v)) return null;
+  if (!(v.embedModel === null || shortText(v.embedModel, 64))) return null;
+  for (const k of ['lengthClassifierId', 'textureClassifierId'] as const) if (!(v[k] === null || (typeof v[k] === 'string' && UUID.test(v[k] as string)))) return null;
+  if (!finite(v.threshold) || v.threshold < 0 || v.threshold > 1) return null;
+  if (!isObj(v.gemini) || !isObj(v.merged)) return null;
+  for (const f of ANALYZED_FIELDS) {
+    const g = (v.gemini as Record<string, unknown>)[f];
+    if (!isObj(g) || !validFieldValue(f, g.value) || !CONFIDENCES.includes(g.confidence as string)) return null;
+    if (!validFieldValue(f, (v.merged as Record<string, unknown>)[f])) return null;
+  }
+  if (!fieldList(v.needsCheck)) return null;
+  let classifierValues: HairMergeRecord['classifierValues'] = null;
+  if (v.classifierValues !== null) {
+    const cv = v.classifierValues;
+    if (!isObj(cv)) return null;
+    classifierValues = {};
+    if (cv.length !== undefined) {
+      const l = cv.length;
+      const probs = isObj(l) ? parseProbs(l.probs) : null;
+      if (!probs || typeof (l as Record<string, unknown>).undetermined !== 'boolean') return null;
+      classifierValues.length = { probs, undetermined: (l as Record<string, boolean>).undetermined! };
+    }
+    if (cv.texture !== undefined) {
+      const probs = isObj(cv.texture) ? parseProbs(cv.texture.probs) : null;
+      if (!probs) return null;
+      classifierValues.texture = { probs };
+    }
+    // 분류기 값이 있으면 전처리 식별자가 있어야 한다 (DB 제약과 같음)
+    if (v.embedModel === null) return null;
+  }
+  const pick = (o: unknown) => Object.fromEntries(ANALYZED_FIELDS.map((f) => [f, (o as Record<string, unknown>)[f]]));
+  return {
+    embedModel: v.embedModel as string | null,
+    lengthClassifierId: v.lengthClassifierId as string | null,
+    textureClassifierId: v.textureClassifierId as string | null,
+    classifierValues,
+    threshold: v.threshold,
+    gemini: Object.fromEntries(
+      ANALYZED_FIELDS.map((f) => {
+        const g = (v.gemini as Record<string, Record<string, unknown>>)[f]!;
+        return [f, { value: g.value, confidence: g.confidence }];
+      }),
+    ) as HairMergeRecord['gemini'],
+    merged: pick(v.merged) as HairMergeRecord['merged'],
+    needsCheck: v.needsCheck,
+  };
+}
+
+export function parseFeedback(v: unknown): AnalysisFeedback | null {
+  if (!isObj(v) || (v.captureMethod !== 'camera' && v.captureMethod !== 'upload') || !fieldList(v.needsCheck)) return null;
+  const record = parseMergeRecord(v.record);
+  return record ? { captureMethod: v.captureMethod, record, needsCheck: [...new Set(v.needsCheck)] } : null;
 }
