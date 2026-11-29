@@ -1,17 +1,18 @@
 {
-  "version": 1,
+  "version": 2,
   "decode": { "maxEdge": 1024 },
   "segmenter": {
     "model": "selfie_multiclass_256x256",
     "url": "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite",
     "sha256": "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0",
-    "classes": { "hair": 1, "faceSkin": 3 }
+    "classes": { "hair": 1, "faceSkin": 3, "clothes": 4 }
   },
   "face": { "minSkinFraction": 0.01, "trim": 0.02 },
   "hair": { "minFraction": 0.005, "trim": 0.01, "bottomBand": 0.02 },
   "fill": [124, 116, 104],
   "lengthView": { "side": 5.0, "top": 1.6 },
   "textureView": { "minSide": 1.5, "maxSide": 5.0 },
+  "lengthRule": { "hairEndQuantile": 0.98, "clothesTopQuantile": 0.02, "minClothesFraction": 0.005 },
   "resize": { "kernel": "triangle", "size": 224 },
   "normalize": { "mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225] },
   "model": {

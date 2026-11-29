@@ -292,7 +292,7 @@ erDiagram
 | target | text | `length` / `texture` |
 | embed_model | text | `dinov2-small@v1+<embed.json sha256 앞 8자리>` 형식. 요청의 embed_model과 다르면 쓰지 않음 |
 | version | int | > 0. UNIQUE (target, embed_model, version) |
-| weights | jsonb | `{ classes, coef, intercept, link: sigmoid \| softmax }`. classes 순서 = sklearn `classes_`, 값은 hair_profiles의 값만 |
+| weights | jsonb | `{ classes, coef, intercept, link: sigmoid \| softmax, input: { vector, dim, rule } }`. classes 순서 = sklearn `classes_`, 값은 hair_profiles의 값만. `input.rule`이 있으면 입력 = [벡터, (규칙 특징 − mean)/std, 결측은 0] (계산식: iroke-data `scripts/k_hair_train.py`) |
 | metrics | jsonb | 오프라인 평가 결과 |
 | train_size | int | > 0 |
 | is_active | boolean | 기본 false. 항목마다 활성 1개 (partial unique index) |
