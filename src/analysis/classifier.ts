@@ -117,7 +117,7 @@ export function mergeField(field: ClassifiedField, gemini: FieldEstimate<string>
   }
   const a = LABEL[field][gemini.value] ?? gemini.value;
   const b = LABEL[field][candidate] ?? candidate;
-  return { estimate: { value: gemini.value, confidence: 'low', reason: `분석 결과가 '${a}'와 '${b}' 사이에서 엇갈려요. 맞는 쪽을 골라 주세요.` }, needsCheck: true };
+  return { estimate: { value: gemini.value, confidence: 'low', reason: `분석 결과가 엇갈려요 (${a} · ${b}). 맞는 쪽을 골라 주세요.` }, needsCheck: true };
 }
 
 export interface MergeInput {

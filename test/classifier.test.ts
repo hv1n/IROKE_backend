@@ -110,7 +110,7 @@ describe('병합 규칙', () => {
   it('2: 다르고 Gemini high → Gemini 값 + 확인 필요', () => {
     const d = mergeField('length', g('medium', 'high'), probs, 0.6);
     expect(d.estimate).toMatchObject({ value: 'medium', confidence: 'low' });
-    expect(d.estimate.reason).toContain("'중단발'와 '단발'");
+    expect(d.estimate.reason).toContain('(중단발 · 단발)');
     expect(d.needsCheck).toBe(true);
   });
   it('3: 다르고 점수 ≥ 기준값 → 분류기 값', () => {
