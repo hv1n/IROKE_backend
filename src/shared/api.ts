@@ -1,5 +1,5 @@
 // 클라이언트 ↔ 서버 API 계약. 필드는 camelCase.
-import type { HairProfile, ProfileSource, PromptVersion, StyleSource } from './types.js';
+import type { AnalyzedField, Confidence, HairAnalysis, HairProfile, ProfileSource, PromptVersion, StyleSource } from './types.js';
 
 export type AiMode = 'mock' | 'gemini';
 
@@ -8,6 +8,11 @@ export interface StatusResponse {
   mode: AiMode;
   /** 현재 시안 생성에 쓰는 프롬프트 버전 (브라우저 캐시 키에 포함) */
   promptVersion: PromptVersion;
+  /**
+   * 모발 분류기를 쓸 때만 (서버 HAIR_CLASSIFIER=on + 활성 분류기 있음).
+   * 브라우저는 이 값이 있을 때만 전처리(모델 약 60MB)를 받아 돌린다. embedModel이 자기 설정과 다르면 돌리지 않는다.
+   */
+  hairClassifier?: { embedModel: string } | null;
 }
 
 /** POST /api/analysis/hair, POST /api/analysis/style */
@@ -16,10 +21,63 @@ export interface AnalyzeRequest {
   image: string;
 }
 
+/** 브라우저 전처리 결과 (client/src/embed). 사진은 보내지 않는다 */
+export interface HairEmbedding {
+  embedModel: string;
+  /** 얼굴 피부를 못 찾음 → 분류기를 쓰지 않는다 */
+  faceOk: boolean;
+  /** 머리끝이 사진 아래로 나감 → 기장 분류기를 쓰지 않는다 */
+  undetermined: boolean;
+  /** L2 정규화된 벡터 (384) */
+  length: number[] | null;
+  texture: number[] | null;
+  /** 기장 규칙 특징 (얼굴 크기 단위) */
+  rule: { hairEnd: number; shoulderGap: number | null } | null;
+}
+
+/** POST /api/analysis/hair/merge — Gemini 분석 + 브라우저 전처리 결과 → 병합된 분석 */
+export interface HairMergeRequest {
+  analysis: HairAnalysis;
+  /** 전처리 실패·시간 초과면 null (Gemini 값만 쓰고 기록만 남긴다) */
+  embedding: HairEmbedding | null;
+}
+
+export type ClassifiedField = 'length' | 'texture';
+
+/** 병합 기록 (analysis_feedback에 남길 값). 프로필 확정 때 그대로 돌려보낸다 */
+export interface HairMergeRecord {
+  /** 브라우저가 보낸 전처리 식별자 (전처리가 없으면 null) */
+  embedModel: string | null;
+  lengthClassifierId: string | null;
+  textureClassifierId: string | null;
+  /** 항목별 클래스 확률. 분류기를 하나도 안 썼으면 null */
+  classifierValues: { length?: { probs: Record<string, number>; undetermined: boolean }; texture?: { probs: Record<string, number> } } | null;
+  threshold: number;
+  gemini: Record<AnalyzedField, { value: string | number; confidence: Confidence }>;
+  /** 병합 뒤 화면에 보여 준 값 */
+  merged: Record<AnalyzedField, string | number>;
+  /** 화면에서 `확인 필요`로 표시한 항목 */
+  needsCheck: AnalyzedField[];
+}
+
+export interface HairMergeResponse {
+  analysis: HairAnalysis;
+  record: HairMergeRecord;
+}
+
+/** 프로필 확정 때 함께 보내는 분석 피드백 (분류기 기능이 켜졌을 때만) */
+export interface AnalysisFeedback {
+  captureMethod: 'camera' | 'upload';
+  record: HairMergeRecord;
+  /** 화면에서 `확인 필요`로 표시한 항목 (record.needsCheck + 프론트 규칙: 최근 3개월 펌 → texture) */
+  needsCheck: AnalyzedField[];
+}
+
 /** POST /api/profile-confirmations — AI 원본 추정값 + 사용자가 고친 항목 + 확정 프로필 기록 */
 export interface ProfileConfirmationRequest {
   profile: HairProfile;
   profileSource: ProfileSource;
+  feedback?: AnalysisFeedback;
 }
 
 /** POST /api/generations */

@@ -2,7 +2,8 @@
 // 모든 응답 본문을 모아 두었다가(responses) 연락처·카카오 ID가 섞이지 않았는지 검사한다.
 import { KakaoAuthError, type KakaoClient } from '../src/auth/kakao.js';
 import { createApp } from '../src/createApp.js';
-import type { AppDeps } from '../src/deps.js';
+import type { DepsOverrides } from '../src/deps.js';
+import { createMemoryClassifierStore } from '../src/analysis/classifierStore.js';
 import { createMemoryRepo } from '../src/repo/memory.js';
 import { SEED, SEED_IDS, SEED_KAKAO_IDS } from '../src/repo/seed.js';
 import type { DesignerProfileRow } from '../src/repo/types.js';
@@ -50,7 +51,7 @@ export interface Res {
   text: string;
 }
 
-export function setup(overrides: Partial<AppDeps> = {}) {
+export function setup(overrides: DepsOverrides = {}) {
   let now = new Date(T0);
   const clock = () => new Date(now);
   const repo = createMemoryRepo(SEED);
@@ -60,8 +61,16 @@ export function setup(overrides: Partial<AppDeps> = {}) {
     storage,
     now: clock,
     kakao: fakeKakao,
-    config: { jwtSecret: 'test-jwt-secret', jwtTtlSec: 7 * 24 * 60 * 60, cronSecret: CRON_SECRET, devRoutes: true },
+    classifiers: createMemoryClassifierStore(),
     ...overrides,
+    config: {
+      jwtSecret: 'test-jwt-secret',
+      jwtTtlSec: 7 * 24 * 60 * 60,
+      cronSecret: CRON_SECRET,
+      devRoutes: true,
+      hairClassifier: { enabled: false, threshold: 0.6 },
+      ...overrides.config,
+    },
   });
   const responses: string[] = [];
 

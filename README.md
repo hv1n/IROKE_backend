@@ -45,6 +45,9 @@ curl -s localhost:8787/api/auth/dev -H 'content-type: application/json' -d '{"ka
 | `CRON_SECRET` | | 배치 보호. 비우면 배치 호출 불가 |
 | `PUBLIC_BASE_URL` | `http://localhost:$PORT` | memory 모드 서명 URL 주소 |
 | `PROMPT_VERSION` · `GENERATION_DAILY_LIMIT` · `LOG_DIR` | | 시안 만들기 (기존). Vercel에서는 `LOG_DIR=/tmp/logs` |
+| `HAIR_CLASSIFIER` | (꺼짐) | `on`이면 모발 분류기 사용 (활성 분류기 `classifier_models.is_active`가 있을 때만). 끄면 Gemini 값만 |
+| `HAIR_CLASSIFIER_THRESHOLD` | `0.6` | 병합 기준값 (Gemini 확신이 high가 아닐 때 분류기 확률이 이 값 이상이면 분류기 값) |
+| `DEV_CLASSIFIER_FILES` | | 로컬 memory 모드 전용: iroke-data `processed/classifier_*.json` 경로 (쉼표 구분)를 활성 분류기로 읽음 |
 
 ## 구조
 
@@ -87,10 +90,11 @@ test/                엔드포인트별 테스트
 
 | 엔드포인트 | 설명 |
 |---|---|
-| `GET /api/health` · `GET /api/status` | 상태 확인, AI 모드·프롬프트 버전 |
+| `GET /api/health` · `GET /api/status` | 상태 확인, AI 모드·프롬프트 버전, 모발 분류기 사용 여부(`hairClassifier`) |
 | `POST /api/analysis/hair` | 셀카 → 기장·모질·숱·손상도·명도 추정 |
 | `POST /api/analysis/style` | 레퍼런스 → 스타일명 3개 + 비슷한 스타일 최대 4개 (`similarStyles`) |
-| `POST /api/profile-confirmations` | 확정 프로필 기록 |
+| `POST /api/analysis/hair/merge` | (분류기 켜짐) Gemini 분석 + 브라우저 전처리 벡터 → 병합된 분석 + 기록 |
+| `POST /api/profile-confirmations` | 확정 프로필 기록 (분류기 켜짐: `feedback` → `analysis_feedback`) |
 | `POST /api/generations` | 시안 생성. `styleSource.chosen = 'similar'`이면 레퍼런스 없이 `styleDescription`으로 |
 | `PATCH /api/generations/:id` | 클라이언트 end-to-end 시간 기록 |
 

@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { MAX_REQUEST_BODY_BYTES } from './shared/index.js';
-import { createDeps, type AppDeps } from './deps.js';
+import { createDeps, type DepsOverrides } from './deps.js';
 import { env } from './env.js';
 import type { AppEnv } from './http/context.js';
 import { ApiFail, fail } from './http/errors.js';
@@ -20,7 +20,7 @@ const CLIENT_ID = /^[0-9a-f-]{36}$/i;
 /** 메모리 저장소의 서명 업로드 경로 (사진 최대 5MB라 본문 한도에서 뺀다. dev 전용) */
 const DEV_UPLOAD_PATH = '/api/dev/uploads';
 
-export function createApp(overrides: Partial<AppDeps> = {}) {
+export function createApp(overrides: DepsOverrides = {}) {
   const deps = createDeps(overrides);
   const app = new Hono<AppEnv>().basePath('/api');
 
@@ -48,7 +48,7 @@ export function createApp(overrides: Partial<AppDeps> = {}) {
   });
   app.notFound((c) => fail(c, 404, 'not_found', '없는 경로'));
 
-  creationRoutes(app);
+  creationRoutes(app, deps);
   accountRoutes(app, deps);
   requestRoutes(app, deps);
   designerRoutes(app, deps);

@@ -103,10 +103,21 @@
 | API | 요청 | 응답 | 비고 |
 | --- | --- | --- | --- |
 | `POST /analysis/hair` | `{ image: dataURL }` | `HairAnalysis` (5개 항목별 value·confidence·reason, colorDescription, notes) | 실패 502 `analysis_failed` → [다시 시도] / [직접 입력] |
-| `POST /profile-confirmations` | `{ profile: HairProfile, profileSource }` | 204 | 파인튜닝용 JSONL 로그. DB 저장 없음 |
+| `POST /analysis/hair/merge` | `{ analysis: HairAnalysis, embedding: HairEmbedding \| null }` | `{ analysis, record: HairMergeRecord }` | 모발 분류기 (아래). 꺼져 있으면 404 |
+| `POST /profile-confirmations` | `{ profile: HairProfile, profileSource, feedback? }` | 204 | 파인튜닝용 JSONL 로그. 분류기가 켜져 있고 `feedback`이 있으면 `analysis_feedback`에 한 줄 |
 | `POST /analysis/style` | `{ image: dataURL }` | `StyleAnalysis` + `similarStyles` | 아래 v2 변경 1 |
 | `POST /generations` | `selfie, reference?, styleTag, profile, profileSource, styleSource` | `{ generationId, image, model, promptVersion, latencyMs }` | 아래 v2 변경 2. 429 `limit_reached`, 504 `timeout`, 502 `no_image` |
 | `PATCH /generations/:id` | `{ clientLatencyMs }` | 204 | — |
+
+### 모발 분류기 (기능 플래그 `HAIR_CLASSIFIER=on`)
+
+설계: iroke-data `docs/SPEC.md`. 기장(short·bob·medium·long)·모질(straight·wavy) 분류기 가중치는 `classifier_models`에 있고 활성(is_active) 행만 쓴다.
+
+1. `GET /status`의 `hairClassifier`가 `{ embedModel }`이면 브라우저가 전처리(분할 모델 + DINOv2, 약 60MB, 처음 한 번)를 돌린다. 자기 설정 식별자와 다르면 돌리지 않는다
+2. 셀카 분석(`POST /analysis/hair`)과 전처리를 함께 돌린 뒤 `POST /analysis/hair/merge`로 병합. 사진은 보내지 않고 벡터(384×2)·규칙 특징만. 벡터는 저장하지 않는다
+3. 병합 규칙 (기장·모질, 후보 = 분류기 최고 확률 클래스, 점수 = 그 확률): 0) Gemini 값이 분류기 클래스에 없으면 Gemini 1) 같으면 그 값 2) 다르고 Gemini high → Gemini + 확인 필요 3) 다르고 점수 ≥ `HAIR_CLASSIFIER_THRESHOLD`(0.6) → 분류기 값 4) 나머지 → Gemini + 확인 필요. 머리끝이 사진 밖(`undetermined`) → 기장은 Gemini + 확인 필요. 얼굴 못 찾음·설정 다름·전처리 없음 → Gemini 값 그대로
+4. `확인 필요` = 응답 analysis에서 confidence `low` (화면이 빨간 문구로 표시). 프론트는 최근 3개월 펌이 있으면 모질도 확인 필요로 더한다
+5. 프로필 확정 때 `feedback: { captureMethod, record, needsCheck }` → `analysis_feedback` (고친 항목 = 확정 값 ≠ 병합 값)
 
 ### v2 변경 1 · `POST /analysis/style`
 
