@@ -109,7 +109,7 @@
 | `POST /generations` | `selfie, reference?, styleTag, profile, profileSource, styleSource` | `{ generationId, image, model, promptVersion, latencyMs }` | 아래 v2 변경 2. 429 `limit_reached`, 504 `timeout`, 502 `no_image` |
 | `PATCH /generations/:id` | `{ clientLatencyMs }` | 204 | — |
 
-### 모발 분류기 (기능 플래그 `HAIR_CLASSIFIER=on`)
+### 모발 분류기 (기능 플래그 `HAIR_CLASSIFIER=on`, 기기 확인용 `test` = `x-iroke-classifier: test` 요청만)
 
 설계: iroke-data `docs/SPEC.md`. 기장(short·bob·medium·long)·모질(straight·wavy) 분류기 가중치는 `classifier_models`에 있고 활성(is_active) 행만 쓴다.
 

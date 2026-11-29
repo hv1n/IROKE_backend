@@ -25,7 +25,7 @@ export interface AppConfig {
   /** 개발용 로그인·dev 업로드 경로 */
   devRoutes: boolean;
   /** 모발 분류기 기능 플래그 · 병합 기준값 */
-  hairClassifier: { enabled: boolean; threshold: number };
+  hairClassifier: { mode: 'on' | 'test' | 'off'; threshold: number };
 }
 
 export interface AppDeps {
@@ -49,7 +49,7 @@ export function createDeps(overrides: DepsOverrides = {}): AppDeps {
     jwtTtlSec: env.jwtTtlSec,
     cronSecret: env.cronSecret,
     devRoutes: env.devRoutes,
-    hairClassifier: { enabled: env.hairClassifier.enabled, threshold: env.hairClassifier.threshold },
+    hairClassifier: { mode: env.hairClassifier.mode, threshold: env.hairClassifier.threshold },
     ...overrides.config,
   };
   let repo = overrides.repo;

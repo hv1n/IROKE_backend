@@ -29,7 +29,7 @@ export function createApp(overrides: DepsOverrides = {}) {
     cors({
       origin: (origin) => (env.corsOrigins.includes(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'x-iroke-client-id'],
+      allowHeaders: ['Content-Type', 'Authorization', 'x-iroke-client-id', 'x-iroke-classifier'],
       maxAge: 600,
     }),
   );

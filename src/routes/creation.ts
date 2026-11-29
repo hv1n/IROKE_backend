@@ -1,7 +1,7 @@
 // 시안 만들기 (S-00~S-07): 로그인·DB 없이 동작한다. 비로그인 구분은 x-iroke-client-id.
 // 기존 IROKE server/src/app.ts에서 옮긴 그대로 (v2 변경 1·2만 추가).
 import { randomUUID } from 'node:crypto';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import {
   EMBED_MODEL,
   SELFIE_INPUT,
@@ -39,13 +39,18 @@ const ANALYZED: AnalyzedField[] = ['length', 'texture', 'density', 'damage', 'cu
 export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
   const limiter = createDailyLimiter(env.generationDailyLimit);
   const activeClassifiers = cachedClassifiers(deps.classifiers);
-  const classifierOn = () => deps.config.hairClassifier.enabled;
-  /** 지금 전처리 설정에 맞는 활성 분류기 (플래그가 꺼져 있으면 빈 목록) */
-  const usableClassifiers = async () => (classifierOn() ? (await activeClassifiers()).filter((c) => c.embedModel === EMBED_MODEL) : []);
+  /** on이면 모두, test면 테스트 기기(x-iroke-classifier: test)만 */
+  const classifierOn = (c: Context<AppEnv>) => {
+    const mode = deps.config.hairClassifier.mode;
+    return mode === 'on' || (mode === 'test' && c.req.header('x-iroke-classifier') === 'test');
+  };
+  /** 지금 전처리 설정에 맞는 활성 분류기 (이 요청에 꺼져 있으면 빈 목록) */
+  const usableClassifiers = async (c: Context<AppEnv>) =>
+    classifierOn(c) ? (await activeClassifiers()).filter((x) => x.embedModel === EMBED_MODEL) : [];
 
   app.get('/health', (c) => c.json({ ok: true }));
   app.get('/status', async (c) => {
-    const hairClassifier = (await usableClassifiers()).length ? { embedModel: EMBED_MODEL } : null;
+    const hairClassifier = (await usableClassifiers(c)).length ? { embedModel: EMBED_MODEL } : null;
     return c.json<StatusResponse>({ mode: env.aiMode, promptVersion: env.promptVersion, hairClassifier });
   });
 
@@ -68,7 +73,7 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
    * 사진은 받지 않는다. 벡터는 저장하지 않는다.
    */
   app.post('/analysis/hair/merge', async (c) => {
-    if (!classifierOn()) return fail(c, 404, 'not_found', '모발 분류기가 꺼져 있음');
+    if (!classifierOn(c)) return fail(c, 404, 'not_found', '모발 분류기가 꺼져 있음');
     const body = await readJson(c);
     const analysis = parseHairAnalysis(body?.analysis);
     const embedding = body?.embedding === null ? null : parseEmbedding(body?.embedding);
@@ -79,7 +84,7 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       analysis,
       embedding,
       embedModel: EMBED_MODEL,
-      classifiers: await usableClassifiers(),
+      classifiers: await usableClassifiers(c),
       threshold: deps.config.hairClassifier.threshold,
     });
     return c.json<HairMergeResponse>(merged);
@@ -107,7 +112,7 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     if (!profile || !profileSource) return fail(c, 400, 'bad_request', 'profile·profileSource 형식이 올바르지 않음');
     await logEvent('profile_confirmed', { clientId: c.get('clientId'), profile, profileSource });
     // 분석 피드백 (분류기 기능이 켜졌을 때만). 실패해도 확정은 막지 않는다
-    const feedback = classifierOn() && body?.feedback != null ? parseFeedback(body.feedback) : null;
+    const feedback = classifierOn(c) && body?.feedback != null ? parseFeedback(body.feedback) : null;
     if (feedback) {
       const { record } = feedback;
       const finalValues = Object.fromEntries(ANALYZED.map((f) => [f, profile[f] ?? null])) as Record<AnalyzedField, string | number | null>;

@@ -69,11 +69,11 @@ export const env = {
     debug: process.env.GEMINI_DEBUG === '1' || process.env.GEMINI_DEBUG === 'full',
   },
   /**
-   * 모발 분류기 (기능 플래그). on이고 활성 분류기(classifier_models.is_active)가 있을 때만 브라우저 전처리·병합을 쓴다.
-   * 끄면 지금처럼 Gemini 값만 쓴다.
+   * 모발 분류기 (기능 플래그). 활성 분류기(classifier_models.is_active)가 있을 때만 브라우저 전처리·병합을 쓴다.
+   * on = 모두, test = 요청에 x-iroke-classifier: test가 있을 때만 (운영에서 기기 확인용), 그 밖 = 꺼짐 (Gemini 값만)
    */
   hairClassifier: {
-    enabled: process.env.HAIR_CLASSIFIER === 'on',
+    mode: (process.env.HAIR_CLASSIFIER === 'on' ? 'on' : process.env.HAIR_CLASSIFIER === 'test' ? 'test' : 'off') as 'on' | 'test' | 'off',
     /** 병합 기준값: Gemini 확신이 high가 아닐 때 분류기 최고 확률이 이 값 이상이면 분류기 값 */
     threshold: Math.min(1, Math.max(0, num(process.env.HAIR_CLASSIFIER_THRESHOLD, 0.6))),
     /** 로컬 개발용 (memory 모드·production 아님): iroke-data의 classifier_*.json 경로 (쉼표 구분) */
