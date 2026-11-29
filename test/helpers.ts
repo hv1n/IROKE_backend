@@ -68,7 +68,7 @@ export function setup(overrides: DepsOverrides = {}) {
       jwtTtlSec: 7 * 24 * 60 * 60,
       cronSecret: CRON_SECRET,
       devRoutes: true,
-      hairClassifier: { enabled: false, threshold: 0.6 },
+      hairClassifier: { mode: 'off', threshold: 0.6 },
       ...overrides.config,
     },
   });

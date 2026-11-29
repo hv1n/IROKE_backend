@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { mergeAnalysis, mergeField, parseWeights, predict, type ClassifierRow, type ClassifierWeights } from '../src/analysis/classifier.js';
 import { createMemoryClassifierStore } from '../src/analysis/classifierStore.js';
+import { createApp } from '../src/createApp.js';
 import { EMBED_MODEL, type HairAnalysis, type HairEmbedding, type HairMergeResponse } from '../src/shared/index.js';
 import { PROFILE, setup } from './helpers.js';
 
@@ -175,7 +176,7 @@ describe('mergeAnalysis', () => {
 describe('API', () => {
   const on = (classifiers = CLASSIFIERS) => {
     const store = createMemoryClassifierStore(classifiers);
-    return { store, t: setup({ classifiers: store, config: { hairClassifier: { enabled: true, threshold: 0.6 } } }) };
+    return { store, t: setup({ classifiers: store, config: { hairClassifier: { mode: 'on', threshold: 0.6 } } }) };
   };
 
   it('/status: 플래그가 꺼져 있거나 활성 분류기가 없으면 hairClassifier = null', async () => {
@@ -184,6 +185,37 @@ describe('API', () => {
     const other = CLASSIFIERS.map((c) => ({ ...c, embedModel: 'dinov2-small@v1+21c740eb' }));
     expect((await on(other).t.call('GET', '/status')).body).toMatchObject({ hairClassifier: null });
     expect((await on().t.call('GET', '/status')).body).toMatchObject({ hairClassifier: { embedModel: EMBED_MODEL } });
+  });
+
+  it('test 모드: x-iroke-classifier: test 요청에만 켜진다', async () => {
+    const store = createMemoryClassifierStore(CLASSIFIERS);
+    const t = setup({ classifiers: store, config: { hairClassifier: { mode: 'test', threshold: 0.6 } } });
+    const TEST = { 'x-iroke-classifier': 'test' };
+    expect((await t.call('GET', '/status')).body).toMatchObject({ hairClassifier: null });
+    expect((await t.call('GET', '/status', { headers: TEST })).body).toMatchObject({ hairClassifier: { embedModel: EMBED_MODEL } });
+    const body = { analysis: ANALYSIS, embedding: embedding() };
+    expect((await t.call('POST', '/analysis/hair/merge', { body })).status).toBe(404);
+    const res = await t.call('POST', '/analysis/hair/merge', { body, headers: TEST });
+    expect(res.status).toBe(200);
+    const { record } = res.body as HairMergeResponse;
+    const confirm = (headers: Record<string, string>) =>
+      t.call('POST', '/profile-confirmations', {
+        headers,
+        body: { profile: PROFILE, profileSource: { editedFields: [], confirmedAt: '2026-11-30T00:00:00.000Z' }, feedback: { captureMethod: 'camera', record, needsCheck: [] } },
+      });
+    await confirm({});
+    expect(store.feedback).toHaveLength(0);
+    await confirm(TEST);
+    expect(store.feedback).toHaveLength(1);
+  });
+
+  it('CORS: 테스트 헤더 허용', async () => {
+    const app = createApp({ classifiers: createMemoryClassifierStore() });
+    const res = await app.request('/api/status', {
+      method: 'OPTIONS',
+      headers: { origin: 'http://localhost:5173', 'access-control-request-method': 'GET', 'access-control-request-headers': 'x-iroke-classifier' },
+    });
+    expect(res.headers.get('access-control-allow-headers')?.toLowerCase()).toContain('x-iroke-classifier');
   });
 
   it('/analysis/hair/merge: 꺼져 있으면 404', async () => {

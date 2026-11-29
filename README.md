@@ -45,7 +45,7 @@ curl -s localhost:8787/api/auth/dev -H 'content-type: application/json' -d '{"ka
 | `CRON_SECRET` | | 배치 보호. 비우면 배치 호출 불가 |
 | `PUBLIC_BASE_URL` | `http://localhost:$PORT` | memory 모드 서명 URL 주소 |
 | `PROMPT_VERSION` · `GENERATION_DAILY_LIMIT` · `LOG_DIR` | | 시안 만들기 (기존). Vercel에서는 `LOG_DIR=/tmp/logs` |
-| `HAIR_CLASSIFIER` | (꺼짐) | `on`이면 모발 분류기 사용 (활성 분류기 `classifier_models.is_active`가 있을 때만). 끄면 Gemini 값만 |
+| `HAIR_CLASSIFIER` | (꺼짐) | `on`: 모발 분류기 사용 (활성 분류기 `classifier_models.is_active`가 있을 때만). `test`: 요청에 `x-iroke-classifier: test`가 있을 때만 (운영에서 기기 확인용, 프론트는 `?hc=test`로 켬). 비우면 Gemini 값만 |
 | `HAIR_CLASSIFIER_THRESHOLD` | `0.6` | 병합 기준값 (Gemini 확신이 high가 아닐 때 분류기 확률이 이 값 이상이면 분류기 값) |
 | `DEV_CLASSIFIER_FILES` | | 로컬 memory 모드 전용: iroke-data `processed/classifier_*.json` 경로 (쉼표 구분)를 활성 분류기로 읽음 |
 
