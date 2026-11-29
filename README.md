@@ -70,6 +70,7 @@ src/
 db/
 ├─ migrations/001_v2.sql            테이블·제약·인덱스 (docs/db-v2.md)
 ├─ migrations/002_storage_bucket.sql  Supabase 비공개 버킷 (5MB, jpeg·png·webp)
+├─ migrations/003_classifier.sql     모발 분석 분류기 가중치 · 분석 피드백 (docs/db-v2.md "모발 분석")
 └─ seed.sql                         시연용 인증 디자이너 2명 + 손님 1명
 test/                엔드포인트별 테스트
 ```

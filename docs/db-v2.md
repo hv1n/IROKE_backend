@@ -10,6 +10,7 @@
 - 서버가 서비스 키로만 접근하므로 권한 검사는 API(공개 범위 가드)에서 함
 - `role` 컬럼 없음. 디자이너 여부는 `designer_profiles` 행이 있는지로 판단 (손님·디자이너 겸업 가능)
 - 이미지 컬럼(`…_key`)은 비공개 버킷의 key이고, 모두 얼굴을 가린 사본
+- 모발 분석 분류기용 테이블 2개(`classifier_models`, `analysis_feedback`, 003)는 [디자이너 구하기]와 관계없이 시안 만들기 흐름에서 쓴다. 아래 "모발 분석 (003)"
 
 ## ERD
 
@@ -275,6 +276,48 @@ erDiagram
 | status | text | `open` / `resolved` |
 | created_at | timestamptz | |
 
+## 모발 분석 (003)
+
+`db/migrations/003_classifier.sql`. 셀카의 기장·모질을 Gemini 값과 브라우저 분류기 확률로 병합하는 기능용 (설계: iroke-data `docs/SPEC.md`).
+
+- 서버에 올라가는 K-Hairstyle 유래 데이터는 학습된 가중치(`classifier_models.weights`)뿐이다. 기준 사진 벡터·라벨은 없다
+- `analysis_feedback`에는 사진·벡터를 남기지 않는다 (그래서 사용자 수정값을 학습에 다시 쓸 수 없다)
+- 다른 테이블과 같이 RLS 켜고 정책 없음
+
+### classifier_models
+
+| 컬럼 | 타입 | 제약 · 설명 |
+| --- | --- | --- |
+| id | uuid | PK |
+| target | text | `length` / `texture` |
+| embed_model | text | `dinov2-small@v1+<embed.json sha256 앞 8자리>` 형식. 요청의 embed_model과 다르면 쓰지 않음 |
+| version | int | > 0. UNIQUE (target, embed_model, version) |
+| weights | jsonb | `{ classes, coef, intercept, link: sigmoid \| softmax }`. classes 순서 = sklearn `classes_`, 값은 hair_profiles의 값만 |
+| metrics | jsonb | 오프라인 평가 결과 |
+| train_size | int | > 0 |
+| is_active | boolean | 기본 false. 항목마다 활성 1개 (partial unique index) |
+| trained_at · created_at | timestamptz | |
+
+### analysis_feedback
+
+프로필 확정(ProfileStep) 때 한 줄.
+
+| 컬럼 | 타입 | 제약 · 설명 |
+| --- | --- | --- |
+| id | uuid | PK |
+| client_id | text | `x-iroke-client-id` (uuid 형식) 또는 `anonymous` |
+| user_id | uuid | null, FK → users (탈퇴 시 null) |
+| capture_method | text | `camera` / `upload` |
+| prompt_version | text | Gemini 프롬프트 버전 |
+| gemini_values | jsonb | 항목별 `{ value, confidence }` |
+| embed_model | text | null. 브라우저 전처리를 돌렸을 때만 |
+| classifier_values | jsonb | null. `{ length: { probs, undetermined }, texture: { probs } }` |
+| length_classifier_id · texture_classifier_id | uuid | null, FK → classifier_models. 분류기 값이 있으면 embed_model 필수 |
+| merge_threshold | numeric(3,2) | null, 0~1 (초기 0.6) |
+| merged_values · final_values | jsonb | 병합 뒤 화면에 보인 값 · 사용자가 확정한 값 |
+| needs_check · edited_fields | text[] | `length` / `texture` / `density` / `damage` / `currentLevel` 중 |
+| created_at | timestamptz | |
+
 ## 상태 전이
 
 | 대상 | 전이 | 계기 |
@@ -298,6 +341,7 @@ erDiagram
 - `matches (designer_id, status)` · `matches (customer_id, status)`
 - `reviews (target_id)` · `portfolio_items (designer_id, source)` · `portfolio_items USING gin (hair_tags)`
 - `notifications (user_id, created_at DESC) WHERE read_at IS NULL`
+- `classifier_models (target) WHERE is_active` UNIQUE · `analysis_feedback (created_at DESC)` · `analysis_feedback (user_id) WHERE user_id IS NOT NULL`
 
 ## 피그마 데이터 모델 대비 바꾼 점
 
