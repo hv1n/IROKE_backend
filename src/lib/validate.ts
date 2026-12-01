@@ -49,14 +49,40 @@ export function parseProfile(v: unknown): HairProfile | null {
   };
 }
 
-/** 확인 단계를 거쳤는지(confirmedAt) 확인한다. analysis는 기록용이라 그대로 둔다. */
+/** 확인 단계를 거쳤는지(confirmedAt) 확인한다. analysis는 스키마를 통과한 것만 보관해 DB/로그 비대화를 막는다. */
 export function parseProfileSource(v: unknown): ProfileSource | null {
-  if (!isObj(v) || typeof v.confirmedAt !== 'string' || Number.isNaN(Date.parse(v.confirmedAt))) return null;
+  if (!isObj(v) || typeof v.confirmedAt !== 'string' || v.confirmedAt.length > 40 || Number.isNaN(Date.parse(v.confirmedAt))) return null;
   if (!Array.isArray(v.editedFields) || !v.editedFields.every((f) => ANALYZED_FIELDS.includes(f as AnalyzedField))) return null;
+  const editedFields = [...new Set(v.editedFields as AnalyzedField[])];
+  const analysis = v.analysis != null ? parseHairAnalysis(v.analysis) : null;
   return {
-    ...(isObj(v.analysis) ? { analysis: v.analysis as unknown as ProfileSource['analysis'] } : {}),
-    editedFields: v.editedFields as AnalyzedField[],
+    ...(analysis ? { analysis } : {}),
+    editedFields,
     confirmedAt: v.confirmedAt,
+  };
+}
+
+function parseStyleAnalysisCompact(v: unknown): StyleSource['analysis'] | undefined {
+  if (!isObj(v) || !shortText(v.model, 100) || !shortText(v.analyzedAt, 40) || !Array.isArray(v.suggestions)) return undefined;
+  const suggestions = v.suggestions
+    .slice(0, 10)
+    .filter(
+      (s): s is { tag: string; description: string; confidence: 'high' | 'medium' | 'low' } =>
+        isObj(s) && shortText(s.tag, 60) && shortText(s.description, 300) && CONFIDENCES.includes(s.confidence as string),
+    )
+    .map((s) => ({ tag: s.tag, description: s.description, confidence: s.confidence }));
+  const similarStyles = Array.isArray(v.similarStyles)
+    ? v.similarStyles
+        .slice(0, SIMILAR_STYLE_MAX)
+        .filter((s): s is { tag: string; description: string; diffFromReference: string } => isObj(s) && shortText(s.tag, 60) && shortText(s.description, 300) && shortText(s.diffFromReference, 300))
+        .map((s) => ({ tag: s.tag, description: s.description, diffFromReference: s.diffFromReference }))
+    : [];
+  return {
+    model: v.model,
+    analyzedAt: v.analyzedAt,
+    suggestions,
+    similarStyles,
+    ...(finite(v.latencyMs) ? { latencyMs: v.latencyMs } : {}),
   };
 }
 
@@ -65,8 +91,9 @@ export function parseStyleSource(v: unknown): StyleSource | null {
   if (v.suggestionIndex != null && !isIntIn(v.suggestionIndex, 0, 9)) return null;
   // v2: 비슷한 스타일을 골랐으면 몇 번째인지 필수
   if (v.chosen === 'similar' && !isIntIn(v.similarIndex, 0, SIMILAR_STYLE_MAX - 1)) return null;
+  const analysis = v.analysis != null ? parseStyleAnalysisCompact(v.analysis) : undefined;
   return {
-    ...(isObj(v.analysis) ? { analysis: v.analysis as unknown as StyleSource['analysis'] } : {}),
+    ...(analysis ? { analysis } : {}),
     chosen: v.chosen,
     ...(v.suggestionIndex != null ? { suggestionIndex: v.suggestionIndex as number } : {}),
     ...(v.chosen === 'similar' ? { similarIndex: v.similarIndex as number } : {}),
@@ -121,7 +148,12 @@ export function parseHairAnalysis(v: unknown): HairAnalysis | null {
   if (!shortText(v.model, 100) || !shortText(v.analyzedAt, 40) || !shortText(v.colorDescription, 200) || !shortText(v.notes, 1000)) return null;
   const est = (f: AnalyzedField) => {
     const e = v[f] as Record<string, unknown>;
-    return { value: e.value, confidence: e.confidence, reason: e.reason };
+    return {
+      value: e.value,
+      confidence: e.confidence,
+      reason: e.reason,
+      ...(e.undetermined === true ? { undetermined: true } : {}),
+    };
   };
   return {
     model: v.model,

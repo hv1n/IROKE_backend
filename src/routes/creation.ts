@@ -19,7 +19,7 @@ import { env } from '../env.js';
 import { type AppEnv, readJson } from '../http/context.js';
 import { fail } from '../http/errors.js';
 import { parseImageDataUrl, toDataUrl } from '../lib/dataUrl.js';
-import { createDailyLimiter } from '../lib/limit.js';
+import { createDailyLimiter, createWindowLimiter } from '../lib/limit.js';
 import { logEvent } from '../lib/log.js';
 import {
   parseEmbedding,
@@ -35,9 +35,23 @@ import { getImageProvider } from '../providers/index.js';
 import { ProviderError } from '../providers/types.js';
 
 const ANALYZED: AnalyzedField[] = ['length', 'texture', 'density', 'damage', 'currentLevel'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** 클라이언트 IP (Vercel/프록시 헤더 우선). 비로그인 AI 호출 남용 제한 키에 쓴다 */
+function callerIp(c: Context<AppEnv>): string {
+  const fwd = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+  return fwd || c.req.header('x-real-ip')?.trim() || 'unknown';
+}
+
+function safeProviderMessage(err: unknown, fallback: string): string {
+  return env.isProduction ? fallback : (err as Error).message;
+}
 
 export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
   const limiter = createDailyLimiter(env.generationDailyLimit);
+  // 유료 Gemini 모드에서 IP당 분당 버스트 제한 (분석 20회/분, 생성 10회/분)
+  const analysisBurst = createWindowLimiter(20, 60_000);
+  const generationBurst = createWindowLimiter(10, 60_000);
   const activeClassifiers = cachedClassifiers(deps.classifiers);
   /** on이면 모두, test면 테스트 기기(x-iroke-classifier: test)만 */
   const classifierOn = (c: Context<AppEnv>) => {
@@ -56,6 +70,9 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
 
   /** 셀카 모발 분석: 기장·모질·숱·손상도·현재 명도 추정 (사용자 확인용 초안) */
   app.post('/analysis/hair', async (c) => {
+    if (env.aiMode === 'gemini' && !analysisBurst.consume(callerIp(c))) {
+      return fail(c, 429, 'limit_reached', '잠시 요청이 너무 많음');
+    }
     const image = parseImageDataUrl((await readJson(c))?.image);
     if (!image) return fail(c, 400, 'bad_request', 'image(data URL)가 필요함');
     try {
@@ -63,8 +80,9 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       void logEvent('hair_analysis', { clientId: c.get('clientId'), analysis });
       return c.json(analysis);
     } catch (err) {
+      const isTimeout = err instanceof ProviderError && err.code === 'timeout';
       void logEvent('hair_analysis_failed', { clientId: c.get('clientId'), error: (err as Error).message });
-      return fail(c, 502, 'analysis_failed', (err as Error).message);
+      return fail(c, isTimeout ? 504 : 502, isTimeout ? 'timeout' : 'analysis_failed', safeProviderMessage(err, '모발 분석에 실패함'));
     }
   });
 
@@ -92,6 +110,9 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
 
   /** 레퍼런스 사진에서 스타일명 3개 추천 + 비슷한 스타일 최대 4개(v2) */
   app.post('/analysis/style', async (c) => {
+    if (env.aiMode === 'gemini' && !analysisBurst.consume(callerIp(c))) {
+      return fail(c, 429, 'limit_reached', '잠시 요청이 너무 많음');
+    }
     const image = parseImageDataUrl((await readJson(c))?.image);
     if (!image) return fail(c, 400, 'bad_request', 'image(data URL)가 필요함');
     try {
@@ -99,8 +120,9 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       void logEvent('style_analysis', { clientId: c.get('clientId'), analysis });
       return c.json(analysis);
     } catch (err) {
+      const isTimeout = err instanceof ProviderError && err.code === 'timeout';
       void logEvent('style_analysis_failed', { clientId: c.get('clientId'), error: (err as Error).message });
-      return fail(c, 502, 'analysis_failed', (err as Error).message);
+      return fail(c, isTimeout ? 504 : 502, isTimeout ? 'timeout' : 'analysis_failed', safeProviderMessage(err, '스타일 분석에 실패함'));
     }
   });
 
@@ -161,7 +183,10 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     if (!profileSource) return fail(c, 400, 'profile_not_confirmed', '모발 프로필 확인 단계를 거치지 않음');
 
     const clientId = c.get('clientId');
-    if (!limiter.allows(clientId)) return fail(c, 429, 'limit_reached', '오늘 생성 횟수를 모두 사용함');
+    const ip = callerIp(c);
+    if (env.aiMode === 'gemini' && !generationBurst.consume(ip)) return fail(c, 429, 'limit_reached', '잠시 요청이 너무 많음');
+    const dailyKey = ip !== 'unknown' ? `${ip}:${clientId}` : clientId;
+    if (!limiter.allows(dailyKey)) return fail(c, 429, 'limit_reached', '오늘 생성 횟수를 모두 사용함');
 
     const { text: prompt, promptVersion } = buildPrompt(
       profile,
@@ -176,7 +201,7 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       ...(styleDescription ? { styleDescription } : {}),
       styleSource, profile, profileSource,
     };
-    limiter.record(clientId);
+    limiter.record(dailyKey);
 
     try {
       // 이미지 입력 순서: 1) 셀카 2) 레퍼런스(있을 때). 셀카와 같은 3:4 비율을 요청해야 구도가 유지된다.
@@ -192,18 +217,20 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     } catch (err) {
       const code = err instanceof ProviderError ? err.code : 'generation_failed';
       void logEvent('generation', { ...record, status: 'failed', errorCode: code, error: (err as Error).message });
-      return fail(c, code === 'timeout' ? 504 : 502, code, (err as Error).message);
+      return fail(c, code === 'timeout' ? 504 : 502, code, safeProviderMessage(err, '시안 생성에 실패함'));
     }
   });
 
   /** 클라이언트 측 end-to-end 시간 기록 */
   app.patch('/generations/:generationId', async (c) => {
+    const generationId = c.req.param('generationId');
+    if (!UUID.test(generationId)) return fail(c, 400, 'bad_request', 'generationId 형식이 올바르지 않음');
     const clientLatencyMs = (await readJson(c))?.clientLatencyMs;
     if (typeof clientLatencyMs !== 'number' || !Number.isFinite(clientLatencyMs) || clientLatencyMs < 0) {
       return fail(c, 400, 'bad_request', 'clientLatencyMs가 필요함');
     }
     await logEvent('generation_client_latency', {
-      generationId: c.req.param('generationId'),
+      generationId,
       clientId: c.get('clientId'),
       clientLatencyMs: Math.round(clientLatencyMs),
     });

@@ -35,6 +35,11 @@ export function createApp(overrides: DepsOverrides = {}) {
   );
   const limit = bodyLimit({ maxSize: MAX_REQUEST_BODY_BYTES, onError: (c) => fail(c, 413, 'payload_too_large', '요청이 너무 큼') });
   app.use((c, next) => (deps.config.devRoutes && c.req.path === DEV_UPLOAD_PATH ? next() : limit(c, next)));
+  app.use(async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+    c.header('X-Content-Type-Options', 'nosniff');
+  });
   // 시안 만들기 흐름은 로그인 없이 브라우저별 임의 ID로 사용자를 구분한다
   app.use(async (c, next) => {
     const id = c.req.header('x-iroke-client-id') ?? '';

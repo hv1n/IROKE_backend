@@ -129,9 +129,11 @@ export async function submitVerification(d: AppDeps, userId: string, body: unkno
   e.throwIfAny();
 
   const now = d.now();
+  let previousLicenseKey: string | null = null;
   await d.repo.tx(async (repo) => {
     const existing = await repo.getDesignerProfile(userId);
     if (existing && existing.verifyStatus !== 'rejected') throw invalidState('이미 신청했거나 인증된 계정 (반려된 경우에만 다시 제출)');
+    previousLicenseKey = existing?.licenseImageKey ?? null;
     await repo.upsertDesignerProfile({
       userId,
       verifyStatus: 'pending',
@@ -146,6 +148,10 @@ export async function submitVerification(d: AppDeps, userId: string, body: unkno
       alertSettings: existing?.alertSettings ?? null,
     });
   });
+  // 반려 후 재제출 시 이전 면허증 사진은 즉시 삭제해 PII가 남지 않게 한다
+  if (previousLicenseKey && previousLicenseKey !== licenseImageKey) {
+    d.storage.remove([previousLicenseKey]).catch(() => undefined);
+  }
   // name·licenseNumber는 여기서 끝. DB·로그 어디에도 남기지 않는다
   return { verifyStatus: 'pending' };
 }

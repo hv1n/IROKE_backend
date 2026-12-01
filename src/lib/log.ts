@@ -14,6 +14,8 @@ export async function logEvent(event: string, data: Record<string, unknown>): Pr
     await ready;
     await appendFile(file, `${JSON.stringify({ at: at.toISOString(), event, ...data })}\n`);
   } catch (err) {
+    // mkdir이 한 번 실패해도 다음 호출에서 다시 시도할 수 있게 캐시를 비운다
+    ready = undefined;
     // 로그 실패가 사용자 요청을 실패시키지 않게 한다
     console.error('[log] 기록 실패', err);
   }

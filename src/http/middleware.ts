@@ -40,7 +40,9 @@ export const requireCronSecret = (d: AppDeps) =>
   createMiddleware<AppEnv>(async (c, next) => {
     const token = BEARER.exec(c.req.header('authorization') ?? '')?.[1] ?? '';
     const secret = d.config.cronSecret;
-    const ok = secret.length > 0 && token.length === secret.length && timingSafeEqual(Buffer.from(token), Buffer.from(secret));
+    const tokenBuf = Buffer.from(token);
+    const secretBuf = Buffer.from(secret);
+    const ok = secretBuf.length > 0 && tokenBuf.length === secretBuf.length && timingSafeEqual(tokenBuf, secretBuf);
     if (!ok) throw unauthorized('배치 시크릿이 맞지 않음');
     await next();
   });
