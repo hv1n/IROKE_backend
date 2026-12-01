@@ -38,12 +38,14 @@ export async function sweep(d: AppDeps): Promise<SweepResult> {
     });
   }
 
-  // 2) 마감 D-1 알림 (요청당 1회)
+  // 2) 마감 D-1 알림 (요청 주기당 1회 — 재오픈 시 새 expiresAt으로 다시 알림)
   for (const r of await d.repo.listOpenRequestsExpiringBetween(now, new Date(now.getTime() + DAY_MS))) {
     await runItem(`deadline:${r.id}`, async () => {
-      if (await d.repo.hasNotification(r.customerId, 'deadline_soon', 'requestId', r.id)) return;
+      const expiresIso = r.expiresAt.toISOString();
+      const deadlineKey = `${r.id}:${expiresIso}`;
+      if (await d.repo.hasNotification(r.customerId, 'deadline_soon', 'deadlineKey', deadlineKey)) return;
       await notify(d.repo, now, [
-        { userId: r.customerId, type: 'deadline_soon', payload: { requestId: r.id, styleTag: r.styleTag, expiresAt: r.expiresAt.toISOString() } },
+        { userId: r.customerId, type: 'deadline_soon', payload: { requestId: r.id, styleTag: r.styleTag, expiresAt: expiresIso, deadlineKey } },
       ]);
       result.deadlineSoonNotified++;
     });

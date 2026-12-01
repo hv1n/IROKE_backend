@@ -9,10 +9,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** 라벨의 괄호 설명을 뗀다: '중단발 (어깨)' → '중단발' */
 const short = (label: string) => label.replace(/\s*\(.*\)\s*$/, '');
 
-/** RECENT_CHEMICAL_DAYS 안에 한 약제 시술 종류 (펌·염색·탈색 순) */
+/** RECENT_CHEMICAL_DAYS 안에 한 약제 시술 종류 (펌·염색·탈색 순). 미래 날짜는 제외한다 */
 export function recentChemicals(profile: HairProfile, now: Date): TreatmentType[] {
+  const nowMs = now.getTime();
   return CHEMICAL.filter((type) =>
-    profile.history.some((t) => t.type === type && now.getTime() - Date.parse(t.date) <= RECENT_CHEMICAL_DAYS * DAY_MS),
+    profile.history.some((t) => {
+      if (t.type !== type) return false;
+      const diff = nowMs - Date.parse(t.date);
+      return diff >= 0 && diff <= RECENT_CHEMICAL_DAYS * DAY_MS;
+    }),
   );
 }
 

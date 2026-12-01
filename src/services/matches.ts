@@ -93,10 +93,10 @@ export async function getMatchDetail(d: AppDeps, userId: string, id: string): Pr
   const urlList = (ks: string[]) => ks.flatMap((k) => (urls.has(k) ? [urls.get(k)!] : []));
 
   let profilePreview: MatchDetail['profilePreview'] = null;
-  if (role === 'customer') {
+  if (role === 'customer' && m.status !== 'disputed') {
     const stored = m.profileUpdate as { before: MatchDetail['request']['card']['profile']; after: MatchDetail['request']['card']['profile']; changes: string[] } | null;
     if (stored) profilePreview = stored;
-    else {
+    else if (m.status !== 'completed') {
       const before = await profileBefore(d, m.customerId, r);
       profilePreview = { before, ...applyTreatment(before, r.treatmentType, d.now()) };
     }
@@ -172,6 +172,7 @@ export async function confirmComplete(d: AppDeps, userId: string, id: string, bo
   return d.repo.tx(async (repo) => {
     const cur = await repo.getMatch(m.id, { lock: true });
     if (!cur || cur.status !== 'complete_requested') throw invalidState('완료 요청(complete_requested)된 매칭만 확인할 수 있음');
+    if (cur.confirmDeadline && cur.confirmDeadline <= now) throw invalidState('확인 기한이 지나 자동 완료 대상임');
     const r = (await repo.getRequest(cur.requestId)) as RequestRow;
     const before = await profileBefore({ repo }, cur.customerId, r);
     const { after, changes } = applyTreatment(before, r.treatmentType, now);
@@ -208,12 +209,13 @@ export async function disputeMatch(d: AppDeps, userId: string, id: string, body:
   if (!isObj(body)) throw badRequest();
   const e = new FieldErrors();
   const reason = oneOf(body.reason, ['not_done', 'different'] as const, 'reason', e);
-  const note = body.note == null || body.note === '' ? null : text(body.note, 'note', 200, e);
+  const note = body.note == null || (typeof body.note === 'string' && body.note.trim() === '') ? null : text(body.note, 'note', 200, e);
   e.throwIfAny();
   const now = d.now();
   await d.repo.tx(async (repo) => {
     const cur = await repo.getMatch(m.id, { lock: true });
     if (!cur || cur.status !== 'complete_requested') throw invalidState('완료 요청(complete_requested)된 매칭만 이의를 제기할 수 있음');
+    if (cur.confirmDeadline && cur.confirmDeadline <= now) throw invalidState('확인 기한이 지나 자동 완료 대상임');
     await repo.updateMatch(cur.id, { status: 'disputed', disputeReason: note ? `${reason}: ${note}` : reason! });
     await repo.updateRequest(cur.requestId, { status: 'cancelled', designHiddenAt: now, updatedAt: now });
     await repo.adjustTemperature(cur.designerId, TEMPERATURE_DELTA.dispute, TEMPERATURE_DELTA.min, TEMPERATURE_DELTA.max);
@@ -238,7 +240,7 @@ export async function createReview(d: AppDeps, userId: string, id: string, body:
     const satisfaction = oneOf(body.satisfaction, ['good', 'ok', 'bad'] as const, 'satisfaction', e);
     const manner = body.manner == null ? null : (oneOf(body.manner, ['bad', 'ok', 'good'] as const, 'manner', e) ?? null);
     const promiseKept = body.promiseKept == null ? null : (oneOf(body.promiseKept, ['yes', 'partly', 'no'] as const, 'promiseKept', e) ?? null);
-    const t = body.text == null || body.text === '' ? null : (text(body.text, 'text', 100, e) ?? null);
+    const t = body.text == null || (typeof body.text === 'string' && body.text.trim() === '') ? null : (text(body.text, 'text', 100, e) ?? null);
     e.throwIfAny();
     fields = { satisfaction: satisfaction!, manner, promiseKept, text: t };
     delta = TEMPERATURE_DELTA.satisfaction[satisfaction!];

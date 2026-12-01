@@ -157,7 +157,7 @@ export async function submitVerification(d: AppDeps, userId: string, body: unkno
 }
 
 function parseInstagram(v: unknown, e: FieldErrors): string | null | undefined {
-  if (v == null || v === '') return null;
+  if (v == null || (typeof v === 'string' && v.trim() === '')) return null;
   if (typeof v !== 'string' || !INSTAGRAM.test(v.trim())) {
     e.add('instagram', '인스타그램 아이디 (영문·숫자·._ 30자 이하)');
     return undefined;
