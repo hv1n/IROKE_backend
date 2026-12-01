@@ -60,7 +60,8 @@ export class GeminiProvider implements ImageProvider {
     };
 
     const started = performance.now();
-    let res: Response;
+    let res!: Response;
+    let json: Record<string, unknown> | null = null;
     try {
       res = await fetch(ENDPOINT, {
         method: 'POST',
@@ -68,13 +69,18 @@ export class GeminiProvider implements ImageProvider {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(env.generationTimeoutMs),
       });
+      try {
+        json = (await res.json()) as Record<string, unknown> | null;
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err;
+      }
     } catch (err) {
-      if ((err as Error).name === 'TimeoutError') {
+      const name = (err as Error).name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
         throw new ProviderError(`gemini: ${env.generationTimeoutMs}ms 안에 응답 없음`, 504, 'timeout');
       }
       throw err;
     }
-    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (env.gemini.debug) {
       // 전체 구조가 필요하면 GEMINI_DEBUG=full
       if (process.env.GEMINI_DEBUG === 'full') console.log('[gemini]', JSON.stringify(redact(json), null, 2));

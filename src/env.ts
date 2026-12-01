@@ -46,8 +46,8 @@ export const env = {
     restApiKey: process.env.KAKAO_REST_API_KEY ?? '',
     clientSecret: process.env.KAKAO_CLIENT_SECRET ?? '',
   },
-  /** 브라우저 호출을 허용할 출처 (쉼표 구분) */
-  corsOrigins: list(process.env.CORS_ORIGINS, ['https://iroke.vercel.app', 'http://localhost:5173']),
+  /** 브라우저 호출을 허용할 출처 (쉼표 구분). 프로덕션 기본값에서는 localhost를 뺀다 */
+  corsOrigins: list(process.env.CORS_ORIGINS, isProduction ? ['https://iroke.vercel.app'] : ['https://iroke.vercel.app', 'http://localhost:5173']),
   /** mock = API 비용 없이 전체 플로우 확인, gemini = 실제 분석·생성 */
   aiMode,
   promptVersion,
@@ -55,8 +55,8 @@ export const env = {
   generationDailyLimit: process.env.GENERATION_DAILY_LIMIT ? num(process.env.GENERATION_DAILY_LIMIT, 0) : null,
   generationTimeoutMs: num(process.env.GENERATION_TIMEOUT_MS, 60_000),
   analysisTimeoutMs: num(process.env.ANALYSIS_TIMEOUT_MS, 30_000),
-  /** 이벤트 로그(JSONL) 위치. 사진은 기록하지 않는다. */
-  logDir: path.resolve(serverRoot, process.env.LOG_DIR ?? 'logs'),
+  /** 이벤트 로그(JSONL) 위치. 사진은 기록하지 않는다. Vercel 서버리스는 /tmp만 쓰기 가능 */
+  logDir: process.env.LOG_DIR ? path.resolve(serverRoot, process.env.LOG_DIR) : process.env.VERCEL ? '/tmp/logs' : path.resolve(serverRoot, 'logs'),
   gemini: {
     apiKey: process.env.GEMINI_API_KEY ?? '',
     model: process.env.GEMINI_MODEL || 'gemini-nano-banana-2.1',

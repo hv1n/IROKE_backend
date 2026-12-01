@@ -22,25 +22,39 @@ export async function sweep(d: AppDeps): Promise<SweepResult> {
     orphanUploadsDeleted: 0,
   };
 
+  const runItem = async (label: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      console.error(`[sweep] ${label} 실패`, err);
+    }
+  };
+
   // 1) 마감 지난 요청 → expired (시안 비공개, 대기 응답 마감 알림)
   for (const r of await d.repo.listOverdueOpenRequests(now, { limit: BATCH })) {
-    const after = await d.repo.tx((repo) => expireIfOverdue(repo, r.id, now));
-    if (after?.status === 'expired') result.expiredRequests++;
+    await runItem(`expire:${r.id}`, async () => {
+      const after = await d.repo.tx((repo) => expireIfOverdue(repo, r.id, now));
+      if (after?.status === 'expired') result.expiredRequests++;
+    });
   }
 
   // 2) 마감 D-1 알림 (요청당 1회)
   for (const r of await d.repo.listOpenRequestsExpiringBetween(now, new Date(now.getTime() + DAY_MS))) {
-    if (await d.repo.hasNotification(r.customerId, 'deadline_soon', 'requestId', r.id)) continue;
-    await notify(d.repo, now, [
-      { userId: r.customerId, type: 'deadline_soon', payload: { requestId: r.id, styleTag: r.styleTag, expiresAt: r.expiresAt.toISOString() } },
-    ]);
-    result.deadlineSoonNotified++;
+    await runItem(`deadline:${r.id}`, async () => {
+      if (await d.repo.hasNotification(r.customerId, 'deadline_soon', 'requestId', r.id)) return;
+      await notify(d.repo, now, [
+        { userId: r.customerId, type: 'deadline_soon', payload: { requestId: r.id, styleTag: r.styleTag, expiresAt: r.expiresAt.toISOString() } },
+      ]);
+      result.deadlineSoonNotified++;
+    });
   }
 
   // 3) 완료 요청 후 7일 동안 손님이 확인하지 않은 매칭 → 자동 완료 (모발 프로필·포트폴리오는 건드리지 않음)
   for (const m of await d.repo.listOverdueCompleteRequested(now, BATCH)) {
-    const after = await d.repo.tx((repo) => autoCompleteIfOverdue(repo, m.id, now));
-    if (after?.autoCompleted) result.autoCompletedMatches++;
+    await runItem(`autocomplete:${m.id}`, async () => {
+      const after = await d.repo.tx((repo) => autoCompleteIfOverdue(repo, m.id, now));
+      if (after?.autoCompleted) result.autoCompletedMatches++;
+    });
   }
 
   // 4) 후기 리마인드: 완료 후 3일이 지나도 후기를 안 쓴 당사자에게 1회 (기한 7일 안)
@@ -48,31 +62,43 @@ export async function sweep(d: AppDeps): Promise<SweepResult> {
   const written = await d.repo.listReviewsByMatches(due.map((m) => m.id));
   for (const m of due) {
     for (const [role, userId] of [['customer', m.customerId], ['designer', m.designerId]] as const) {
-      if (written.some((r) => r.matchId === m.id && r.authorRole === role)) continue;
-      if (await d.repo.hasNotification(userId, 'review_reminder', 'matchId', m.id)) continue;
-      await notify(d.repo, now, [{ userId, type: 'review_reminder', payload: { matchId: m.id, requestId: m.requestId, role } }]);
-      result.reviewReminders++;
+      await runItem(`reminder:${m.id}:${role}`, async () => {
+        if (written.some((r) => r.matchId === m.id && r.authorRole === role)) return;
+        if (await d.repo.hasNotification(userId, 'review_reminder', 'matchId', m.id)) return;
+        await notify(d.repo, now, [{ userId, type: 'review_reminder', payload: { matchId: m.id, requestId: m.requestId, role } }]);
+        result.reviewReminders++;
+      });
     }
   }
 
-  // 5) 면허 승인·반려 반영: 관리자가 DB에서 verify_status를 바꾸면 면허 사진을 지우고 결과 알림
+  // 5) 면허 승인·반려 반영: 관리자가 DB에서 verify_status를 바꾸면 DB 상태를 재확인한 뒤 면허 사진을 지우고 결과 알림
   for (const p of await d.repo.listDecidedWithLicenseImage(BATCH)) {
-    await d.storage.remove([p.licenseImageKey!]);
-    await d.repo.tx(async (repo) => {
-      await repo.updateDesignerProfile(p.userId, { licenseImageKey: null, verifiedAt: p.verifiedAt ?? now });
-      await notify(repo, now, [
-        { userId: p.userId, type: 'verification_result', payload: { verifyStatus: p.verifyStatus, rejectReason: p.verifyStatus === 'rejected' ? p.rejectReason : null } },
-      ]);
+    await runItem(`verify:${p.userId}`, async () => {
+      const keyToDelete = p.licenseImageKey!;
+      const cleared = await d.repo.tx(async (repo) => {
+        const cur = await repo.getDesignerProfile(p.userId);
+        // 동시 재제출로 상태나 면허 사진이 바뀌었으면 건드리지 않는다
+        if (!cur || cur.verifyStatus !== p.verifyStatus || cur.licenseImageKey !== keyToDelete) return false;
+        await repo.updateDesignerProfile(p.userId, { licenseImageKey: null, verifiedAt: cur.verifiedAt ?? now });
+        await notify(repo, now, [
+          { userId: p.userId, type: 'verification_result', payload: { verifyStatus: cur.verifyStatus, rejectReason: cur.verifyStatus === 'rejected' ? cur.rejectReason : null } },
+        ]);
+        return true;
+      });
+      if (!cleared) return;
+      await d.storage.remove([keyToDelete]);
+      result.verificationResults++;
     });
-    result.verificationResults++;
   }
 
   // 6) 24시간 동안 어느 테이블에도 연결되지 않은 업로드 삭제
-  const candidates = await d.storage.listUploadedBefore(new Date(now.getTime() - ORPHAN_UPLOAD_MS), BATCH);
-  const orphans: string[] = [];
-  for (const key of candidates) if (!(await d.repo.isImageKeyReferenced(key))) orphans.push(key);
-  await d.storage.remove(orphans);
-  result.orphanUploadsDeleted = orphans.length;
+  await runItem('orphans', async () => {
+    const candidates = await d.storage.listUploadedBefore(new Date(now.getTime() - ORPHAN_UPLOAD_MS), BATCH);
+    const orphans: string[] = [];
+    for (const key of candidates) if (!(await d.repo.isImageKeyReferenced(key))) orphans.push(key);
+    if (orphans.length) await d.storage.remove(orphans);
+    result.orphanUploadsDeleted = orphans.length;
+  });
 
   return result;
 }

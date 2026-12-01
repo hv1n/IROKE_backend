@@ -20,9 +20,19 @@ export function createSupabaseStorage(opts: { url: string; serviceRoleKey: strin
       return { uploadUrl: data.signedUrl, expiresAt: new Date(Date.now() + SIGNED_UPLOAD_TTL_MS) };
     },
     async exists(key) {
-      const { data, error } = await bucket().exists(key);
-      if (error && (error as { status?: number }).status !== 400 && (error as { status?: number }).status !== 404) throw error;
-      return Boolean(data);
+      try {
+        const { data, error } = await bucket().exists(key);
+        if (error) {
+          const status = (error as { status?: number; statusCode?: string | number }).status ?? Number((error as { statusCode?: string | number }).statusCode);
+          if (status === 400 || status === 404) return false;
+          throw error;
+        }
+        return Boolean(data);
+      } catch (err) {
+        const status = (err as { status?: number; statusCode?: string | number }).status ?? Number((err as { statusCode?: string | number }).statusCode);
+        if (status === 400 || status === 404) return false;
+        throw err;
+      }
     },
     async signedUrls(keys, ttlSec) {
       const out = new Map<string, string>();
@@ -39,11 +49,15 @@ export function createSupabaseStorage(opts: { url: string; serviceRoleKey: strin
       if (error) throw error;
     },
     async listUploadedBefore(before, limit) {
-      // Storage API의 list는 폴더 단위라, 같은 DB의 storage.objects를 직접 본다 (읽기만)
+      // Storage API의 list는 폴더 단위라, 같은 DB의 storage.objects에서 어느 테이블에도 연결되지 않은 고아 키만 직접 조회한다
       const rows = await opts.sql`
-        select name from storage.objects
-        where bucket_id = ${opts.bucket} and created_at < ${before}
-        order by created_at limit ${limit}`;
+        select o.name from storage.objects o
+        where o.bucket_id = ${opts.bucket} and o.created_at < ${before}
+          and not exists (select 1 from requests where design_image_key = o.name)
+          and not exists (select 1 from matches where o.name = any(designer_result_keys) or o.name = any(customer_result_keys))
+          and not exists (select 1 from designer_profiles where license_image_key = o.name)
+          and not exists (select 1 from portfolio_items where design_image_key = o.name or result_image_key = o.name)
+        order by o.created_at limit ${limit}`;
       return rows.map((r) => r.name as string);
     },
   };

@@ -155,7 +155,7 @@ export function mergeAnalysis({ analysis, embedding, embedModel, classifiers, th
         values.length = { probs, undetermined: embedding.undetermined };
         // 머리끝이 사진 밖 → 분류기 결과를 쓰지 않고 확인을 부탁한다
         if (embedding.undetermined) {
-          out.length = { ...analysis.length, confidence: 'low', reason: '머리끝이 사진 밖으로 나가 기장을 확인해 주세요.' };
+          out.length = { ...analysis.length, confidence: 'low', undetermined: true, reason: '머리끝이 사진 밖으로 나가 기장을 확인해 주세요.' };
           continue;
         }
       } else {
@@ -164,6 +164,10 @@ export function mergeAnalysis({ analysis, embedding, embedModel, classifiers, th
       }
       const d = mergeField(field, analysis[field] as FieldEstimate<string>, probs, threshold);
       (out as unknown as Record<string, FieldEstimate<string>>)[field] = d.estimate;
+    }
+    // 기장 벡터가 없거나 활성 분류기가 없어도 프레임 밖 판별 불가는 반드시 표시한다
+    if (embedding.undetermined && !out.length.undetermined) {
+      out.length = { ...analysis.length, confidence: 'low', undetermined: true, reason: '머리끝이 사진 밖으로 나가 기장을 확인해 주세요.' };
     }
     if (values.length || values.texture) record.classifierValues = values;
   }

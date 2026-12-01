@@ -57,6 +57,9 @@ export const geminiTreatmentEstimator: TreatmentEstimator = {
         prompt: buildTreatmentPrompt(card, now),
         schema: SCHEMA,
         parse: (text) => parseTreatment(text),
+        // 요청 등록이 길게 막히지 않도록 10초 안에 답이 없으면 즉시 규칙 추정으로 대체한다
+        timeoutMs: 10_000,
+        maxAttempts: 1,
       });
       if (!result.difficultyReason) return { ...result, difficultyReason: ruleEstimate(card, now).difficultyReason };
       return result;

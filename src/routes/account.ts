@@ -56,7 +56,17 @@ export function accountRoutes(app: Hono<AppEnv>, d: AppDeps) {
     return c.json<NotificationsResponse>(await listNotifications(d, c.get('userId'), c.req.query('unreadOnly'), page));
   });
   app.post('/notifications/read', user, async (c) => {
-    await readNotifications(d, c.get('userId'), (await readJson(c)) ?? {});
+    const raw = await c.req.text();
+    let body: unknown = {};
+    if (raw.trim().length > 0) {
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        throw badRequest('JSON 형식이 올바르지 않음');
+      }
+      if (!isObj(body)) throw badRequest();
+    }
+    await readNotifications(d, c.get('userId'), body);
     return c.body(null, 204);
   });
 }

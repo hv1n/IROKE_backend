@@ -26,7 +26,11 @@ export function createMemoryStorage(opts: { baseUrl: string; secret: string; now
   const now = opts.now ?? (() => new Date());
   const uploadTtlSec = opts.uploadTtlSec ?? 600;
   const sign = (...parts: string[]) => createHmac('sha256', opts.secret).update(parts.join('|')).digest('base64url');
-  const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  const same = (a: string, b: string) => {
+    const ba = Buffer.from(a);
+    const bb = Buffer.from(b);
+    return ba.length === bb.length && timingSafeEqual(ba, bb);
+  };
   const base = opts.baseUrl.replace(/\/$/, '');
 
   return {

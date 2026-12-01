@@ -72,6 +72,8 @@ export async function getBoardDetail(d: AppDeps, designer: DesignerProfileRow, r
   const my = mine[0] ?? null;
   // 마감·취소·매칭된 요청은 응답했던 디자이너만 계속 볼 수 있다
   if (r.status !== 'open' && !my) throw notFound('요청을 찾을 수 없음');
+  // 아직 응답하지 않은 디자이너는 본인 활동 지역 요청만 열람 가능 (타 지역 시안 열람 방지)
+  if (!my && !r.regions.some((reg) => designer.regions.includes(reg))) throw forbidden('활동 지역의 요청만 볼 수 있음');
 
   const canSeeDesign = designer.verifyStatus === 'verified' && r.designHiddenAt === null;
   const [counts, urls] = await Promise.all([
@@ -95,6 +97,7 @@ export async function createResponse(d: AppDeps, designer: DesignerProfileRow, r
   if (r0.customerId === designer.userId) throw forbidden('본인 요청에는 응답할 수 없음');
   const r1 = await syncRequest(d, r0);
   if (!isOpen(r1, d.now())) throw requestClosed();
+  if (!r1.regions.some((reg) => designer.regions.includes(reg))) throw forbidden('활동 지역의 요청에만 응답할 수 있음');
   if ((await d.repo.listResponsesByDesigner(designer.userId, [r1.id])).length) throw alreadyResponded('이미 이 요청에 응답함');
 
   if (!isObj(body)) throw badRequest();
