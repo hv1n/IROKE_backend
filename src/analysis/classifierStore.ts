@@ -89,17 +89,27 @@ export function loadClassifierFiles(paths: string[]): ClassifierRow[] {
   );
 }
 
-/** 활성 분류기 목록을 잠깐(ttlMs) 기억한다. DB 오류면 빈 목록 (Gemini 값만 쓴다) */
+/** 활성 분류기 목록을 잠깐(ttlMs) 기억한다. 동시 호출은 한 번만 조회하고, 일시적 DB 오류 시 기존 캐시를 유지한다 */
 export function cachedClassifiers(store: ClassifierStore, ttlMs = 60_000, now = () => Date.now()) {
   let cache: { at: number; rows: ClassifierRow[] } | null = null;
+  let inflight: Promise<ClassifierRow[]> | null = null;
   return async (): Promise<ClassifierRow[]> => {
     if (cache && now() - cache.at < ttlMs) return cache.rows;
-    try {
-      cache = { at: now(), rows: await store.listActive() };
-    } catch (err) {
-      console.error('[classifier] 활성 분류기 읽기 실패', (err as Error).message);
-      cache = { at: now(), rows: [] };
-    }
-    return cache.rows;
+    if (inflight) return inflight;
+    inflight = store
+      .listActive()
+      .then((rows) => {
+        cache = { at: now(), rows };
+        return rows;
+      })
+      .catch((err: unknown) => {
+        console.error('[classifier] 활성 분류기 읽기 실패', (err as Error).message);
+        if (cache) return cache.rows;
+        return [];
+      })
+      .finally(() => {
+        inflight = null;
+      });
+    return inflight;
   };
 }

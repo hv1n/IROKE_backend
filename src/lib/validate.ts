@@ -23,7 +23,16 @@ export const STYLE_DESCRIPTION_MAX = 100;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isIntIn = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
-const isIsoDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+const isIsoDate = (v: unknown): v is string => {
+  if (typeof v !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+};
 
 function parseTreatment(v: unknown): Treatment | null {
   if (!isObj(v) || !TREATMENTS.includes(v.type as string) || !isIsoDate(v.date)) return null;
@@ -201,6 +210,8 @@ export function parseMergeRecord(v: unknown): HairMergeRecord | null {
   if (!isObj(v)) return null;
   if (!(v.embedModel === null || shortText(v.embedModel, 64))) return null;
   for (const k of ['lengthClassifierId', 'textureClassifierId'] as const) if (!(v[k] === null || (typeof v[k] === 'string' && UUID.test(v[k] as string)))) return null;
+  // 분류기 ID가 있으면 전처리 식별자가 있어야 한다 (DB CHECK 제약과 같음)
+  if ((v.lengthClassifierId !== null || v.textureClassifierId !== null) && v.embedModel === null) return null;
   if (!finite(v.threshold) || v.threshold < 0 || v.threshold > 1) return null;
   if (!isObj(v.gemini) || !isObj(v.merged)) return null;
   for (const f of ANALYZED_FIELDS) {
