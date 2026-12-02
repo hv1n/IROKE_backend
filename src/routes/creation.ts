@@ -185,7 +185,9 @@ export function creationRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     const clientId = c.get('clientId');
     const ip = callerIp(c);
     if (env.aiMode === 'gemini' && !generationBurst.consume(ip)) return fail(c, 429, 'limit_reached', '잠시 요청이 너무 많음');
-    const dailyKey = ip !== 'unknown' ? `${ip}:${clientId}` : clientId;
+    // 하루 한도는 브라우저(clientId) 기준. IP를 섞으면 IP나 clientId 중 하나만 바꿔도 횟수가 초기화된다 (IP 폭주는 위 burst가 막음).
+    // ID가 없는 요청은 모두 'anonymous'라 서로 한도를 나눠 쓰지 않도록 IP로 구분한다.
+    const dailyKey = clientId === 'anonymous' ? `anonymous:${ip}` : clientId;
     if (!limiter.allows(dailyKey)) return fail(c, 429, 'limit_reached', '오늘 생성 횟수를 모두 사용함');
 
     const { text: prompt, promptVersion } = buildPrompt(
