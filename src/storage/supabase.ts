@@ -56,7 +56,7 @@ export function createSupabaseStorage(opts: { url: string; serviceRoleKey: strin
           and not exists (select 1 from requests where design_image_key = o.name)
           and not exists (select 1 from matches where o.name = any(designer_result_keys) or o.name = any(customer_result_keys))
           and not exists (select 1 from designer_profiles where license_image_key = o.name)
-          and not exists (select 1 from portfolio_items where design_image_key = o.name or result_image_key = o.name)
+          and not exists (select 1 from portfolio_items where design_key = o.name or result_key = o.name)
         order by o.created_at limit ${limit}`;
       return rows.map((r) => r.name as string);
     },

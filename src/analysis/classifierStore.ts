@@ -89,8 +89,11 @@ export function loadClassifierFiles(paths: string[]): ClassifierRow[] {
   );
 }
 
-/** 활성 분류기 목록을 잠깐(ttlMs) 기억한다. 동시 호출은 한 번만 조회하고, 일시적 DB 오류 시 기존 캐시를 유지한다 */
-export function cachedClassifiers(store: ClassifierStore, ttlMs = 60_000, now = () => Date.now()) {
+/**
+ * 활성 분류기 목록을 잠깐(ttlMs) 기억한다. 동시 호출은 한 번만 조회하고,
+ * DB 오류 시 기존 캐시(없으면 빈 목록)를 retryMs 동안 그대로 써서 장애 중 요청마다 DB를 다시 두드리지 않는다.
+ */
+export function cachedClassifiers(store: ClassifierStore, ttlMs = 60_000, now = () => Date.now(), retryMs = 10_000) {
   let cache: { at: number; rows: ClassifierRow[] } | null = null;
   let inflight: Promise<ClassifierRow[]> | null = null;
   return async (): Promise<ClassifierRow[]> => {
@@ -104,8 +107,10 @@ export function cachedClassifiers(store: ClassifierStore, ttlMs = 60_000, now = 
       })
       .catch((err: unknown) => {
         console.error('[classifier] 활성 분류기 읽기 실패', (err as Error).message);
-        if (cache) return cache.rows;
-        return [];
+        const rows = cache?.rows ?? [];
+        // retryMs 뒤에 만료되도록 기록 시각을 당겨 둔다
+        cache = { at: now() - ttlMs + Math.min(retryMs, ttlMs), rows };
+        return rows;
       })
       .finally(() => {
         inflight = null;

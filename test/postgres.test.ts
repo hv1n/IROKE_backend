@@ -6,6 +6,7 @@ import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import type { Sql } from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createPostgresRepo, createSql } from '../src/repo/postgres.js';
+import { createSupabaseStorage } from '../src/storage/supabase.js';
 import { UniqueViolation, type Repo } from '../src/repo/types.js';
 import { CARD, CRON_SECRET, DAY, SEED_IDS, SEED_KAKAO_IDS, T0, setup } from './helpers.js';
 
@@ -223,5 +224,28 @@ describe('Postgres 구현체 (PGlite)', { timeout: 20_000 }, () => {
     t.advance(3 * DAY + 1000); // 완료(자동) 후 3일이 지난 뒤
     expect((await t.call('POST', '/internal/jobs/sweep', { headers: cron })).body.reviewReminders).toBe(2);
     expect((await t.call('POST', '/internal/jobs/sweep', { headers: cron })).body.reviewReminders).toBe(0);
+  });
+
+  it('고아 업로드 조회: 어느 테이블에도 연결되지 않은 오래된 키만 고른다 (storage.objects 직접 조회)', async () => {
+    // Supabase의 storage.objects를 흉내 낸 최소 테이블
+    await sql.unsafe(`create schema if not exists storage;
+      create table if not exists storage.objects (bucket_id text not null, name text not null, created_at timestamptz not null default now());
+      truncate storage.objects`);
+    await sql`update designer_profiles set license_image_key = 'license/kept.jpg' where user_id = ${SEED_IDS.designer1}`;
+    await sql`insert into portfolio_items (designer_id, source, hair_tags, design_key, result_key)
+      values (${SEED_IDS.designer1}, 'manual', '{straight}', 'portfolio/design.jpg', 'portfolio/result.jpg')`;
+    const old = new Date('2026-01-01T00:00:00Z');
+    const fresh = new Date('2026-06-01T00:00:00Z');
+    for (const [bucket, name, at] of [
+      ['b', 'license/kept.jpg', old],
+      ['b', 'portfolio/design.jpg', old],
+      ['b', 'portfolio/result.jpg', old],
+      ['b', 'orphan/old.jpg', old],
+      ['b', 'orphan/fresh.jpg', fresh],
+      ['other', 'orphan/other-bucket.jpg', old],
+    ] as const) await sql`insert into storage.objects (bucket_id, name, created_at) values (${bucket}, ${name}, ${at})`;
+
+    const storage = createSupabaseStorage({ url: 'http://127.0.0.1:1', serviceRoleKey: 'test', bucket: 'b', sql });
+    expect(await storage.listUploadedBefore(new Date('2026-03-01T00:00:00Z'), 10)).toEqual(['orphan/old.jpg']);
   });
 });
